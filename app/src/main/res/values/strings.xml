@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CutFlow</string>
+    <string name="studio_tagline">One-Click AI Cinema Studio</string>
+    <string name="nav_studio">Studio</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_apis">APIs &amp; Tools</string>
+    <string name="action_upload_video">Upload Video</string>
+    <string name="action_auto_edit">Auto Edit with AI</string>
+    <string name="action_export_mp4">Export MP4</string>
+    <string name="action_save_gallery">Save to Gallery</string>
+    <string name="error_no_video_selected">Please select a video file first.</string>
+</resources>

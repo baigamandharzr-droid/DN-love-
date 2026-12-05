@@ -1,0 +1,6 @@
+{
+  "name": "CutFlow",
+  "description": "One-click AI automatic video editor with silence removal, Hindi/English subtitles, B-roll, 3D transitions, and MP4 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
