@@ -16,10 +16,36 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+/**
+ * Safely initializes FirebaseApp if google-services resources are available.
+ * Returns false instead of throwing if google-services.json was omitted in a standalone APK build.
+ */
+fun ensureFirebaseInitialized(context: Context): Boolean {
+    return try {
+        val appContext = context.applicationContext ?: context
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+            true
+        } else {
+            val initialized = FirebaseApp.initializeApp(appContext)
+            if (initialized == null) {
+                Log.w(TAG, "FirebaseApp.initializeApp returned null (google-services.json may be missing).")
+                false
+            } else {
+                Log.d(TAG, "FirebaseApp initialized successfully.")
+                true
+            }
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "FirebaseApp initialization failed; standalone Gemini API fallback will be used if configured.", e)
+        false
+    }
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        if (!ensureFirebaseInitialized(context)) {
+            Log.w(TAG, "Skipping App Check setup because FirebaseApp is not initialized.")
+            return
         }
 
         if (BuildConfig.DEBUG) {

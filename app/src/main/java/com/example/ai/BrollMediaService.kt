@@ -1,6 +1,9 @@
 package com.example.ai
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.Firebase
@@ -15,8 +18,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -26,15 +32,20 @@ import java.util.concurrent.TimeUnit
 private const val TAG = "BrollMediaService"
 private const val IMAGE_GEN_TIMEOUT_MS = 60_000L
 
-class BrollMediaService {
+class BrollMediaService(private val context: Context) {
 
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .build()
 
     fun isPexelsConfigured(): Boolean {
         val key = BuildConfig.PEXELS_API_KEY
+        return key.isNotBlank() && !key.startsWith("MY_")
+    }
+
+    private fun isGeminiApiKeyConfigured(): Boolean {
+        val key = BuildConfig.GEMINI_API_KEY
         return key.isNotBlank() && !key.startsWith("MY_")
     }
 
@@ -56,7 +67,7 @@ class BrollMediaService {
             val useAiForCue = when (mode) {
                 BrollMode.AI_VISUALS -> true
                 BrollMode.STOCK_ONLY -> false
-                BrollMode.HYBRID -> index % 2 == 1 // Alternate licensed stock & AI visuals
+                BrollMode.HYBRID -> index % 2 == 1
                 BrollMode.A_ROLL_ONLY -> false
             }
 
@@ -72,7 +83,7 @@ class BrollMediaService {
                             cue.copy(
                                 sourceType = BrollSourceType.AI_GENERATED,
                                 localMediaPath = outFile.absolutePath,
-                                attribution = "Generated with Gemini Nano Banana"
+                                attribution = "Generated with Gemini AI"
                             )
                         )
                         return@forEachIndexed
@@ -88,7 +99,6 @@ class BrollMediaService {
                 }
             }
 
-            // Licensed stock path: Pexels (if configured) -> Wikimedia Commons (always free, no key)
             val stockCue = fetchStockForCue(cue, projectBrollDir)
             updated.add(stockCue)
         }
@@ -103,7 +113,7 @@ class BrollMediaService {
     ): BrollCue = withContext(Dispatchers.IO) {
         projectBrollDir.mkdirs()
         val bitmap = generateAiVisual(cue.aiImagePrompt, isPortraitVideo)
-            ?: throw IllegalStateException("No image was returned by Gemini Nano Banana.")
+            ?: throw IllegalStateException("No image was returned by Gemini AI.")
         val outFile = File(projectBrollDir, "ai_broll_${cue.id}_${System.currentTimeMillis()}.png")
         FileOutputStream(outFile).use { fos ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
@@ -111,7 +121,7 @@ class BrollMediaService {
         cue.copy(
             sourceType = BrollSourceType.AI_GENERATED,
             localMediaPath = outFile.absolutePath,
-            attribution = "Generated with Gemini Nano Banana"
+            attribution = "Generated with Gemini AI"
         )
     }
 
@@ -119,31 +129,92 @@ class BrollMediaService {
         prompt: String,
         isPortraitVideo: Boolean
     ): Bitmap? {
-        val ratio = if (isPortraitVideo) AspectRatio.PORTRAIT_9x16 else AspectRatio.LANDSCAPE_16x9
-        val config = generationConfig {
-            responseModalities = listOf(ResponseModality.IMAGE)
-            imageConfig = ImageConfig.builder()
-                .setAspectRatio(ratio)
-                .setImageSize(ImageSize.SIZE_1K)
-                .build()
-        }
-        val model = Firebase.ai.generativeModel(
-            modelName = "gemini-nano-banana-2.1",
-            generationConfig = config
-        )
-        return withTimeout(IMAGE_GEN_TIMEOUT_MS) {
-            val response = model.generateContent(
-                "Create a clean, cinematic, text-free B-roll frame for a video: $prompt"
+        val fullPrompt = "Create a clean, cinematic, text-free B-roll frame for a video: $prompt"
+        if (ensureFirebaseInitialized(context)) {
+            try {
+                val ratio = if (isPortraitVideo) AspectRatio.PORTRAIT_9x16 else AspectRatio.LANDSCAPE_16x9
+                val config = generationConfig {
+                    responseModalities = listOf(ResponseModality.IMAGE)
+                    imageConfig = ImageConfig.builder()
+                        .setAspectRatio(ratio)
+                        .setImageSize(ImageSize.SIZE_1K)
+                        .build()
+                }
+                val model = Firebase.ai.generativeModel(
+                    modelName = "gemini-nano-banana-2.1",
+                    generationConfig = config
+                )
+                return withTimeout(IMAGE_GEN_TIMEOUT_MS) {
+                    val response = model.generateContent(fullPrompt)
+                    val imagePart = response.candidates.firstOrNull()
+                        ?.content?.parts?.filterIsInstance<ImagePart>()
+                        ?.firstOrNull()
+                    imagePart?.image
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isGeminiApiKeyConfigured()) {
+                    Log.w(TAG, "Firebase AI image gen failed; falling back to Gemini REST image generation", e)
+                    return generateAiVisualViaRest(fullPrompt)
+                }
+                throw e
+            }
+        } else if (isGeminiApiKeyConfigured()) {
+            return generateAiVisualViaRest(fullPrompt)
+        } else {
+            throw IllegalStateException(
+                "Firebase is not initialized and GEMINI_API_KEY is not configured for AI B-roll generation."
             )
-            val imagePart = response.candidates.firstOrNull()
-                ?.content?.parts?.filterIsInstance<ImagePart>()
-                ?.firstOrNull()
-            imagePart?.image
+        }
+    }
+
+    private fun generateAiVisualViaRest(prompt: String): Bitmap? {
+        val payload = JSONObject()
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", prompt))
+                    )
+                )
+            )
+            .put(
+                "generationConfig",
+                JSONObject().put("responseModalities", JSONArray(listOf("IMAGE")))
+            )
+
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${BuildConfig.GEMINI_API_KEY}"
+        val request = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        okHttp.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Gemini Image REST HTTP ${response.code}: $raw")
+            }
+            val json = JSONObject(raw)
+            val parts = json.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts") ?: return null
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                val inline = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data") ?: continue
+                val b64 = inline.optString("data")
+                if (b64.isNotBlank()) {
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+            }
+            return null
         }
     }
 
     private fun fetchStockForCue(cue: BrollCue, projectBrollDir: File): BrollCue {
-        // 1. Try Pexels Stock Video API if PEXELS_API_KEY is configured in Secrets
         if (isPexelsConfigured()) {
             val pexelsResult = runCatching { searchAndDownloadPexels(cue, projectBrollDir) }
                 .onFailure { Log.w(TAG, "Pexels search failed, falling back to Wikimedia Commons", it) }
@@ -151,13 +222,11 @@ class BrollMediaService {
             if (pexelsResult != null) return pexelsResult
         }
 
-        // 2. Try Wikimedia Commons Free CC0/CC-BY Media API (zero API key required)
         val wikiResult = runCatching { searchAndDownloadWikimedia(cue, projectBrollDir) }
             .onFailure { Log.w(TAG, "Wikimedia Commons search failed for ${cue.searchQuery}", it) }
             .getOrNull()
         if (wikiResult != null) return wikiResult
 
-        // No fake asset fallback — leave localMediaPath null so A-roll keeps playing cleanly
         return cue.copy(localMediaPath = null, attribution = "Stock media unavailable offline")
     }
 

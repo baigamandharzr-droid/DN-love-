@@ -46,4 +46,11 @@ class ExampleRobolectricTest {
         assertTrue(segments[0].sourceStartMs == 0L)
         assertTrue(segments[1].editedEndMs < 3500L)
     }
+
+    @Test
+    fun `ensureFirebaseInitialized handles missing config safely without crashing`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        // Should return boolean cleanly and never throw IllegalStateException
+        com.example.ai.ensureFirebaseInitialized(context)
+    }
 }

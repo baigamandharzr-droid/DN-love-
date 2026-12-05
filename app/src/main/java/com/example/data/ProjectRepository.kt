@@ -16,6 +16,7 @@ import com.example.ai.MusicMood
 import com.example.ai.PipelineProgressState
 import com.example.ai.SubtitleStyle
 import com.example.ai.TranscriptionAndPlannerService
+import com.example.ai.ensureFirebaseInitialized
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
@@ -31,8 +32,8 @@ class ProjectRepository(private val context: Context) {
 
     private val dao = CutFlowDatabase.getInstance(context).projectDao()
     private val audioAnalyzer = AudioAnalyzer(context)
-    private val plannerService = TranscriptionAndPlannerService()
-    private val brollService = BrollMediaService()
+    private val plannerService = TranscriptionAndPlannerService(context)
+    private val brollService = BrollMediaService(context)
 
     private val moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
@@ -335,6 +336,8 @@ class ProjectRepository(private val context: Context) {
         }
     }
 
+    fun isFirebaseReady(): Boolean = ensureFirebaseInitialized(context)
+    fun isGeminiKeyConfigured(): Boolean = plannerService.isGeminiApiKeyConfigured()
     fun isWhisperConfigured(): Boolean = plannerService.isWhisperConfigured()
     fun isPexelsConfigured(): Boolean = brollService.isPexelsConfigured()
 
