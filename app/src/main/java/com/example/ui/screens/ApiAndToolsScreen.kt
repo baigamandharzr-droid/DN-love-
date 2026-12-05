@@ -69,20 +69,10 @@ fun ApiAndToolsScreen(
             item {
                 ApiToolCard(
                     title = "Firebase AI Logic (Gemini 4 Hydrogen + Nano Banana)",
-                    status = if (dashboard.isFirebaseReady) "Active · Keyless App Check" else "Not Initialized (Standalone APK)",
+                    status = if (dashboard.isFirebaseReady) "Active · Keyless App Check" else "Not Initialized",
                     isActive = dashboard.isFirebaseReady,
                     cost = "Free Tier (Text/Audio) · Blaze Pay-As-You-Go for Nano Banana Images",
-                    description = "Provides multilingual Hindi & English audio transcription with timestamps, semantic B-roll cue planning, and runtime AI B-roll visual generation when google-services.json is present."
-                )
-            }
-
-            item {
-                ApiToolCard(
-                    title = "Direct Gemini API Fallback (GEMINI_API_KEY)",
-                    status = if (dashboard.isGeminiKeyConfigured) "Configured · Ready" else if (dashboard.isFirebaseReady) "Standby (Using Firebase)" else "Not Set (.env / Secrets)",
-                    isActive = dashboard.isGeminiKeyConfigured || dashboard.isFirebaseReady,
-                    cost = "Gemini Developer API Free Tier / Pay-as-you-go",
-                    description = "Automatically takes over transcription, B-roll planning, and AI visual generation if google-services.json is missing or Firebase fails to initialize in standalone builds."
+                    description = "Provides multilingual Hindi & English audio transcription with timestamps, semantic B-roll cue planning, and runtime AI B-roll visual generation secured by Firebase App Check without any hardcoded API keys."
                 )
             }
 

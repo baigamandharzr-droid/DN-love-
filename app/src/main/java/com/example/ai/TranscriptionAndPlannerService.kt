@@ -1,7 +1,6 @@
 package com.example.ai
 
 import android.content.Context
-import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.Firebase
@@ -27,7 +26,6 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -155,11 +153,6 @@ class TranscriptionAndPlannerService(private val context: Context) {
         return key.isNotBlank() && !key.startsWith("MY_")
     }
 
-    fun isGeminiApiKeyConfigured(): Boolean {
-        val key = BuildConfig.GEMINI_API_KEY
-        return key.isNotBlank() && !key.startsWith("MY_")
-    }
-
     suspend fun transcribeAndPlan(
         wavFile: File?,
         sourceDurationMs: Long,
@@ -209,54 +202,31 @@ class TranscriptionAndPlannerService(private val context: Context) {
         }
 
         val firebaseReady = ensureFirebaseInitialized(context)
-        var usedEngineLabel = if (whisperJson != null) "OpenAI Whisper + Gemini" else "Firebase AI (Gemini)"
+        var usedEngineLabel = if (whisperJson != null) "OpenAI Whisper + Firebase AI" else "Firebase AI (Gemini)"
 
         val jsonText = if (firebaseReady) {
-            try {
-                runWithFallback(primaryPlanModel, fallbackPlanModel) { model ->
-                    val requestContent = if (whisperJson != null) {
-                        content { text(promptText) }
-                    } else {
-                        content {
-                            inlineData(audioBytes, "audio/wav")
-                            text(promptText)
-                        }
-                    }
-                    val buffer = StringBuilder()
-                    model.generateContentStream(requestContent).collect { chunk ->
-                        buffer.append(chunk.text.orEmpty())
-                    }
-                    buffer.toString()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isGeminiApiKeyConfigured()) {
-                    Log.w(TAG, "Firebase AI call failed (${e.message}); falling back to direct Gemini REST API", e)
-                    usedEngineLabel = if (whisperJson != null) "OpenAI Whisper + Gemini REST" else "Gemini REST API"
-                    callDirectGeminiRestApi(
-                        promptText = promptText,
-                        audioBytes = if (whisperJson == null) audioBytes else null
-                    )
+            runWithFallback(primaryPlanModel, fallbackPlanModel) { model ->
+                val requestContent = if (whisperJson != null) {
+                    content { text(promptText) }
                 } else {
-                    throw e
+                    content {
+                        inlineData(audioBytes, "audio/wav")
+                        text(promptText)
+                    }
                 }
+                val buffer = StringBuilder()
+                model.generateContentStream(requestContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
             }
-        } else if (isGeminiApiKeyConfigured()) {
-            Log.i(TAG, "Firebase not initialized (missing google-services.json); using direct Gemini REST API fallback.")
-            usedEngineLabel = if (whisperJson != null) "OpenAI Whisper + Gemini REST" else "Gemini REST API"
-            callDirectGeminiRestApi(
-                promptText = promptText,
-                audioBytes = if (whisperJson == null) audioBytes else null
-            )
         } else if (whisperJson != null) {
-            Log.i(TAG, "Firebase unavailable and GEMINI_API_KEY not set; using Whisper standalone transcript.")
+            Log.i(TAG, "Firebase unavailable; using Whisper standalone transcript.")
             usedEngineLabel = "OpenAI Whisper (Standalone)"
             buildStandalonePlanFromWhisper(whisperJson, sourceDurationMs, languageMode, brollMode).toString()
         } else {
             throw IllegalStateException(
-                "Firebase is not initialized (missing google-services.json in standalone build) and GEMINI_API_KEY is not configured. " +
-                    "Set GEMINI_API_KEY in .env / AI Studio Secrets or include google-services.json to enable AI transcription."
+                "Firebase is not initialized. Ensure app/google-services.json is included in the build and matches your applicationId."
             )
         }
 
@@ -301,155 +271,6 @@ class TranscriptionAndPlannerService(private val context: Context) {
         )
     }
 
-    private fun callDirectGeminiRestApi(
-        promptText: String,
-        audioBytes: ByteArray?
-    ): String {
-        val modelsToTry = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
-        var lastError: Exception? = null
-
-        for (modelName in modelsToTry) {
-            try {
-                return executeGeminiRestCall(modelName, promptText, audioBytes)
-            } catch (e: Exception) {
-                Log.w(TAG, "Direct Gemini REST call failed for $modelName: ${e.message}")
-                lastError = e
-            }
-        }
-        throw lastError ?: IllegalStateException("Direct Gemini REST API call failed.")
-    }
-
-    private fun executeGeminiRestCall(
-        modelName: String,
-        promptText: String,
-        audioBytes: ByteArray?
-    ): String {
-        val parts = JSONArray()
-        if (audioBytes != null) {
-            val encodedAudio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
-            parts.put(
-                JSONObject().put(
-                    "inline_data",
-                    JSONObject()
-                        .put("mime_type", "audio/wav")
-                        .put("data", encodedAudio)
-                )
-            )
-        }
-        parts.put(JSONObject().put("text", promptText))
-
-        val payload = JSONObject()
-            .put(
-                "contents",
-                JSONArray().put(JSONObject().put("parts", parts))
-            )
-            .put(
-                "generationConfig",
-                JSONObject()
-                    .put("responseMimeType", "application/json")
-                    .put("responseSchema", buildRestJsonSchema())
-                    .put("maxOutputTokens", 8192)
-            )
-
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=${BuildConfig.GEMINI_API_KEY}"
-        val request = Request.Builder()
-            .url(url)
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-
-        okHttp.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Gemini REST HTTP ${response.code}: $rawBody")
-            }
-            val json = JSONObject(rawBody)
-            val candidates = json.optJSONArray("candidates")
-                ?: throw IllegalStateException("Gemini REST returned no candidates.")
-            if (candidates.length() == 0) {
-                throw IllegalStateException("Gemini REST returned empty candidates.")
-            }
-            val respParts = candidates.getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-            return respParts.getJSONObject(0).getString("text")
-        }
-    }
-
-    private fun buildRestJsonSchema(): JSONObject {
-        val wordSchema = JSONObject()
-            .put("type", "OBJECT")
-            .put(
-                "properties",
-                JSONObject()
-                    .put("word", JSONObject().put("type", "STRING"))
-                    .put("startMs", JSONObject().put("type", "INTEGER"))
-                    .put("endMs", JSONObject().put("type", "INTEGER"))
-            )
-            .put("required", JSONArray(listOf("word", "startMs", "endMs")))
-
-        val segmentSchema = JSONObject()
-            .put("type", "OBJECT")
-            .put(
-                "properties",
-                JSONObject()
-                    .put("startMs", JSONObject().put("type", "INTEGER"))
-                    .put("endMs", JSONObject().put("type", "INTEGER"))
-                    .put("text", JSONObject().put("type", "STRING"))
-                    .put("language", JSONObject().put("type", "STRING"))
-                    .put("sentiment", JSONObject().put("type", "STRING"))
-                    .put("emphasisPhrase", JSONObject().put("type", "STRING"))
-                    .put("words", JSONObject().put("type", "ARRAY").put("items", wordSchema))
-            )
-            .put("required", JSONArray(listOf("startMs", "endMs", "text", "language", "sentiment", "words")))
-
-        val brollSchema = JSONObject()
-            .put("type", "OBJECT")
-            .put(
-                "properties",
-                JSONObject()
-                    .put("startMs", JSONObject().put("type", "INTEGER"))
-                    .put("endMs", JSONObject().put("type", "INTEGER"))
-                    .put("searchQuery", JSONObject().put("type", "STRING"))
-                    .put("aiImagePrompt", JSONObject().put("type", "STRING"))
-                    .put(
-                        "transitionType",
-                        JSONObject()
-                            .put("type", "STRING")
-                            .put("enum", JSONArray(listOf("SMOOTH_CUT", "ZOOM_3D_PUSH", "PERSPECTIVE_TILT", "SLIDE_GLIDE", "CROSS_FLASH")))
-                    )
-                    .put(
-                        "effectType",
-                        JSONObject()
-                            .put("type", "STRING")
-                            .put("enum", JSONArray(listOf("NONE", "CINEMATIC_GLOW", "HIGH_CONTRAST", "FILM_VIGNETTE", "MOTION_CALLOUT")))
-                    )
-                    .put(
-                        "sfxType",
-                        JSONObject()
-                            .put("type", "STRING")
-                            .put("enum", JSONArray(listOf("NONE", "WHOOSH", "POP_SPARK", "RISER_HIT")))
-                    )
-                    .put("calloutText", JSONObject().put("type", "STRING"))
-            )
-            .put("required", JSONArray(listOf("startMs", "endMs", "searchQuery", "aiImagePrompt", "transitionType", "effectType", "sfxType")))
-
-        return JSONObject()
-            .put("type", "OBJECT")
-            .put(
-                "properties",
-                JSONObject()
-                    .put("detectedLanguage", JSONObject().put("type", "STRING"))
-                    .put(
-                        "recommendedMusicMood",
-                        JSONObject()
-                            .put("type", "STRING")
-                            .put("enum", JSONArray(listOf("LOFI_CHILL", "CINEMATIC_PULSE", "UPBEAT_CREATOR", "CORPORATE_MINIMAL")))
-                    )
-                    .put("segments", JSONObject().put("type", "ARRAY").put("items", segmentSchema))
-                    .put("brollCues", JSONObject().put("type", "ARRAY").put("items", brollSchema))
-            )
-            .put("required", JSONArray(listOf("detectedLanguage", "recommendedMusicMood", "segments", "brollCues")))
-    }
 
     private fun buildStandalonePlanFromWhisper(
         whisperJson: JSONObject,

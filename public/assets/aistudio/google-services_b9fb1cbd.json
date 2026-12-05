@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "989406976557",
+    "project_id": "dn-love-e5d90",
+    "storage_bucket": "dn-love-e5d90.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:989406976557:android:d324b8795b2e08b06c36a4",
+        "android_client_info": {
+          "package_name": "Com.dnlove"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCME_7y594XlhL0ZdQnToRQ2xQZH4Xi5Gw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

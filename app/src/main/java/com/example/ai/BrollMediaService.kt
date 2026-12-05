@@ -2,8 +2,6 @@ package com.example.ai
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.Firebase
@@ -18,11 +16,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -41,11 +36,6 @@ class BrollMediaService(private val context: Context) {
 
     fun isPexelsConfigured(): Boolean {
         val key = BuildConfig.PEXELS_API_KEY
-        return key.isNotBlank() && !key.startsWith("MY_")
-    }
-
-    private fun isGeminiApiKeyConfigured(): Boolean {
-        val key = BuildConfig.GEMINI_API_KEY
         return key.isNotBlank() && !key.startsWith("MY_")
     }
 
@@ -129,88 +119,30 @@ class BrollMediaService(private val context: Context) {
         prompt: String,
         isPortraitVideo: Boolean
     ): Bitmap? {
-        val fullPrompt = "Create a clean, cinematic, text-free B-roll frame for a video: $prompt"
-        if (ensureFirebaseInitialized(context)) {
-            try {
-                val ratio = if (isPortraitVideo) AspectRatio.PORTRAIT_9x16 else AspectRatio.LANDSCAPE_16x9
-                val config = generationConfig {
-                    responseModalities = listOf(ResponseModality.IMAGE)
-                    imageConfig = ImageConfig.builder()
-                        .setAspectRatio(ratio)
-                        .setImageSize(ImageSize.SIZE_1K)
-                        .build()
-                }
-                val model = Firebase.ai.generativeModel(
-                    modelName = "gemini-nano-banana-2.1",
-                    generationConfig = config
-                )
-                return withTimeout(IMAGE_GEN_TIMEOUT_MS) {
-                    val response = model.generateContent(fullPrompt)
-                    val imagePart = response.candidates.firstOrNull()
-                        ?.content?.parts?.filterIsInstance<ImagePart>()
-                        ?.firstOrNull()
-                    imagePart?.image
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isGeminiApiKeyConfigured()) {
-                    Log.w(TAG, "Firebase AI image gen failed; falling back to Gemini REST image generation", e)
-                    return generateAiVisualViaRest(fullPrompt)
-                }
-                throw e
-            }
-        } else if (isGeminiApiKeyConfigured()) {
-            return generateAiVisualViaRest(fullPrompt)
-        } else {
+        if (!ensureFirebaseInitialized(context)) {
             throw IllegalStateException(
-                "Firebase is not initialized and GEMINI_API_KEY is not configured for AI B-roll generation."
+                "Firebase is not initialized. Ensure app/google-services.json is included in the build and matches your applicationId."
             )
         }
-    }
-
-    private fun generateAiVisualViaRest(prompt: String): Bitmap? {
-        val payload = JSONObject()
-            .put(
-                "contents",
-                JSONArray().put(
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", prompt))
-                    )
-                )
-            )
-            .put(
-                "generationConfig",
-                JSONObject().put("responseModalities", JSONArray(listOf("IMAGE")))
-            )
-
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${BuildConfig.GEMINI_API_KEY}"
-        val request = Request.Builder()
-            .url(url)
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-
-        okHttp.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Gemini Image REST HTTP ${response.code}: $raw")
-            }
-            val json = JSONObject(raw)
-            val parts = json.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts") ?: return null
-            for (i in 0 until parts.length()) {
-                val part = parts.optJSONObject(i) ?: continue
-                val inline = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data") ?: continue
-                val b64 = inline.optString("data")
-                if (b64.isNotBlank()) {
-                    val bytes = Base64.decode(b64, Base64.DEFAULT)
-                    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }
-            }
-            return null
+        val fullPrompt = "Create a clean, cinematic, text-free B-roll frame for a video: $prompt"
+        val ratio = if (isPortraitVideo) AspectRatio.PORTRAIT_9x16 else AspectRatio.LANDSCAPE_16x9
+        val config = generationConfig {
+            responseModalities = listOf(ResponseModality.IMAGE)
+            imageConfig = ImageConfig.builder()
+                .setAspectRatio(ratio)
+                .setImageSize(ImageSize.SIZE_1K)
+                .build()
+        }
+        val model = Firebase.ai.generativeModel(
+            modelName = "gemini-nano-banana-2.1",
+            generationConfig = config
+        )
+        return withTimeout(IMAGE_GEN_TIMEOUT_MS) {
+            val response = model.generateContent(fullPrompt)
+            val imagePart = response.candidates.firstOrNull()
+                ?.content?.parts?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()
+            imagePart?.image
         }
     }
 

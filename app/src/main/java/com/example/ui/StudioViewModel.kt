@@ -49,7 +49,6 @@ data class StudioDashboardState(
     val settings: StudioSettings = StudioSettings(),
     val capabilities: DeviceExportCapabilities = DeviceExportCapabilities(),
     val isFirebaseReady: Boolean = false,
-    val isGeminiKeyConfigured: Boolean = false,
     val isWhisperConfigured: Boolean = false,
     val isPexelsConfigured: Boolean = false
 )
@@ -95,7 +94,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             settings = settings,
             capabilities = caps,
             isFirebaseReady = repository.isFirebaseReady(),
-            isGeminiKeyConfigured = repository.isGeminiKeyConfigured(),
             isWhisperConfigured = repository.isWhisperConfigured(),
             isPexelsConfigured = repository.isPexelsConfigured()
         )
@@ -105,7 +103,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = StudioDashboardState(
             capabilities = _capabilities.value,
             isFirebaseReady = repository.isFirebaseReady(),
-            isGeminiKeyConfigured = repository.isGeminiKeyConfigured(),
             isWhisperConfigured = repository.isWhisperConfigured(),
             isPexelsConfigured = repository.isPexelsConfigured()
         )

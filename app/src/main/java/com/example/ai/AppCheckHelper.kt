@@ -36,7 +36,7 @@ fun ensureFirebaseInitialized(context: Context): Boolean {
             }
         }
     } catch (e: Exception) {
-        Log.w(TAG, "FirebaseApp initialization failed; standalone Gemini API fallback will be used if configured.", e)
+        Log.w(TAG, "FirebaseApp initialization failed.", e)
         false
     }
 }

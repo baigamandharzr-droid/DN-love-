@@ -337,7 +337,6 @@ class ProjectRepository(private val context: Context) {
     }
 
     fun isFirebaseReady(): Boolean = ensureFirebaseInitialized(context)
-    fun isGeminiKeyConfigured(): Boolean = plannerService.isGeminiApiKeyConfigured()
     fun isWhisperConfigured(): Boolean = plannerService.isWhisperConfigured()
     fun isPexelsConfigured(): Boolean = brollService.isPexelsConfigured()
 
